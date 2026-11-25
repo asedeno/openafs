@@ -694,77 +694,79 @@ osi_UFSTruncate(struct osi_file *fp, afs_int32 len)
 int
 afs_osi_Read(struct osi_file *fp, int offset, void *buf, afs_int32 len)
 {
-    int rc, ret;
+    int rc;
+    ssize_t ret;
+    off_t read_off;
     struct stat st;
 
     AFS_ASSERT_GLOCK();
 
-    AFS_GUNLOCK();
-    if (offset >= 0) {
-	rc = lseek(fp->fd, offset, SEEK_SET);
-    } else {
-	rc = lseek(fp->fd, fp->offset, SEEK_SET);
-    }
-    if (rc < 0) {
-	get_user_struct()->u_error = errno;
-	AFS_GLOCK();
+    if (len < 0) {
+	get_user_struct()->u_error = EINVAL;
 	return -1;
     }
-    fp->offset = rc;
-    ret = read(fp->fd, buf, len);
+    if (offset >= 0) {
+	read_off = (off_t)offset;
+    } else {
+	read_off = (off_t)fp->offset;
+    }
+
+    AFS_GUNLOCK();
+    ret = pread(fp->fd, buf, (size_t)len, read_off);
     if (ret < 0) {
 	get_user_struct()->u_error = errno;
 	AFS_GLOCK();
 	return -1;
     }
-    fp->offset += ret;
     rc = fstat(fp->fd, &st);
     if (rc < 0) {
 	get_user_struct()->u_error = errno;
 	AFS_GLOCK();
 	return -1;
     }
-    fp->size = st.st_size;
     AFS_GLOCK();
-    return ret;
+    fp->offset = read_off + ret;
+    fp->size = st.st_size;
+    return (int)ret;
 }
 
 int
 afs_osi_Write(struct osi_file *fp, afs_int32 offset, void *buf, afs_int32 len)
 {
-    int rc, ret;
+    int rc;
+    ssize_t ret;
+    off_t write_off;
     struct stat st;
 
     AFS_ASSERT_GLOCK();
 
-    AFS_GUNLOCK();
-    if (offset >= 0) {
-	rc = lseek(fp->fd, offset, SEEK_SET);
-    } else {
-	rc = lseek(fp->fd, fp->offset, SEEK_SET);
-    }
-    if (rc < 0) {
-	get_user_struct()->u_error = errno;
-	AFS_GLOCK();
+    if (len < 0) {
+	get_user_struct()->u_error = EINVAL;
 	return -1;
     }
-    fp->offset = rc;
-    ret = write(fp->fd, buf, len);
+    if (offset >= 0) {
+	write_off = (off_t)offset;
+    } else {
+	write_off = (off_t)fp->offset;
+    }
+
+    AFS_GUNLOCK();
+    ret = pwrite(fp->fd, buf, (size_t)len, write_off);
     if (ret < 0) {
 	get_user_struct()->u_error = errno;
 	AFS_GLOCK();
 	return -1;
     }
-    fp->offset += ret;
     rc = fstat(fp->fd, &st);
     if (rc < 0) {
 	get_user_struct()->u_error = errno;
 	AFS_GLOCK();
 	return -1;
     }
-    fp->size = st.st_size;
     AFS_GLOCK();
-    return ret;
+    fp->offset = write_off + ret;
+    fp->size = st.st_size;
+    return (int)ret;
 }
 
 int
