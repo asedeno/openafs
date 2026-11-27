@@ -759,6 +759,9 @@ extern int afs_syscall_pioctl(char *path, unsigned int com, caddr_t cmarg,
 extern int afs_syscall_pioctl(char *path, unsigned int com, caddr_t cmarg,
 			      int follow);
 #endif
+extern int afs_HandlePioctl(struct vnode *avp, afs_int32 acom,
+			    struct afs_ioctl *ablob, int afollow,
+			    afs_ucred_t **acred);
 extern int HandleIoctl(struct vcache *avc, afs_int32 acom,
 		       struct afs_ioctl *adata);
 

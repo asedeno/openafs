@@ -5068,4 +5068,47 @@ uafs_vnode_rename(struct usr_vnode *old_dir, const char *old_name,
     AFS_GUNLOCK();
     return code;
 }
+
+int
+uafs_vnode_pioctl(struct usr_vnode *vp, int cmd, const void *in_buf,
+		  int in_len, void *out_buf, int out_len)
+{
+    struct afs_ioctl data;
+    struct usr_user *u;
+    struct usr_ucred *old_cred;
+    int code;
+
+    if (in_len < 0 || out_len < 0 || in_len > SHRT_MAX || out_len > SHRT_MAX) {
+	return EINVAL;
+    }
+    if (in_len > 0 && in_buf == NULL) {
+	return EINVAL;
+    }
+    if (out_len > 0 && out_buf == NULL) {
+	return EINVAL;
+    }
+    if (out_len > 0) {
+	memset(out_buf, 0, (size_t)out_len);
+    }
+
+    memset(&data, 0, sizeof(data));
+    data.in = (caddr_t)in_buf;
+    data.in_size = (short)in_len;
+    data.out = (caddr_t)out_buf;
+    data.out_size = (short)out_len;
+
+    AFS_GLOCK();
+    u = get_user_struct();
+    old_cred = uafs_cow_cred_locked(u);
+    if (old_cred == NULL) {
+	AFS_GUNLOCK();
+	return ENOMEM;
+    }
+    code = afs_HandlePioctl(vp, (afs_int32)cmd, &data, 0, &u->u_cred);
+    if (old_cred != u->u_cred) {
+	usr_crfree(old_cred);
+    }
+    AFS_GUNLOCK();
+    return code;
+}
 #endif /* UKERNEL */

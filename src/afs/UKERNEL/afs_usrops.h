@@ -241,4 +241,6 @@ extern int uafs_vnode_unlink(struct usr_vnode *dir, const char *name);
 extern int uafs_vnode_rmdir(struct usr_vnode *dir, const char *name);
 extern int uafs_vnode_rename(struct usr_vnode *old_dir, const char *old_name,
 			     struct usr_vnode *new_dir, const char *new_name);
+extern int uafs_vnode_pioctl(struct usr_vnode *vp, int cmd, const void *in_buf,
+			     int in_len, void *out_buf, int out_len);
 #endif /* __AFS_USROPS_H__ */

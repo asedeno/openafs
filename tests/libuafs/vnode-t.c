@@ -41,6 +41,8 @@
 # include <unistd.h>
 
 # include <afs/sysincludes.h>
+# include <afs/vice.h>
+# include <afs/venus.h>
 # include <afs_usrops.h>
 
 struct thread_pag_arg {
@@ -367,6 +369,37 @@ test_enforce_suser(void)
 	   "uafs_RPCStatsDisableProc succeeds as uid 0 after uafs_EnforceSuser");
 }
 
+static void
+test_vnode_pioctl(struct usr_vnode *root)
+{
+    char out[256];
+    afs_int32 cache_size = 1024;
+
+    is_int(EINVAL, uafs_vnode_pioctl(NULL, VIOC_GET_WS_CELL, NULL, -1, out, 16),
+	   "uafs_vnode_pioctl rejects negative in_len");
+    is_int(EINVAL, uafs_vnode_pioctl(NULL, VIOC_GET_WS_CELL, NULL, 0, out, -1),
+	   "uafs_vnode_pioctl rejects negative out_len");
+    is_int(EINVAL, uafs_vnode_pioctl(NULL, VIOC_GET_WS_CELL, NULL, 1, out, 16),
+	   "uafs_vnode_pioctl rejects NULL in_buf with in_len > 0");
+    is_int(EINVAL, uafs_vnode_pioctl(NULL, VIOC_GET_WS_CELL, NULL, 0, NULL, 16),
+	   "uafs_vnode_pioctl rejects NULL out_buf with out_len > 0");
+
+    memset(out, 'X', sizeof(out));
+    is_int(0, uafs_vnode_pioctl(NULL, VIOC_GET_WS_CELL, NULL, 0,
+				out, sizeof(out)),
+	   "pathless VIOC_GET_WS_CELL succeeds");
+    is_string("test.example", out, "VIOC_GET_WS_CELL returns configured cell");
+
+    is_int(0, uafs_SetThreadCred(1000, 1000, NULL, 0),
+	   "switch to non-root cred for suser pioctl check");
+    is_int(EACCES, uafs_vnode_pioctl(NULL, VIOCSETCACHESIZE, &cache_size,
+				     sizeof(cache_size), NULL, 0),
+	   "non-root VIOCSETCACHESIZE returns EACCES via afs_osi_suser");
+    is_int(0, uafs_SetThreadCred(0, 0, NULL, 0),
+	   "restore root cred after suser pioctl check");
+    (void)root;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -385,7 +418,7 @@ main(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    plan(96);
+    plan(105);
 
     tmpbase = getenv("TMPDIR");
     if (tmpbase == NULL || tmpbase[0] == '\0') {
@@ -449,6 +482,7 @@ main(int argc, char **argv)
     test_vnode_readonly(&root);
     test_vnode_mutating(root);
     test_enforce_suser();
+    test_vnode_pioctl(root);
 
     uafs_vnode_rele(root);
     uafs_Shutdown();

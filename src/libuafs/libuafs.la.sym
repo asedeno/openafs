@@ -63,6 +63,7 @@ uafs_vnode_link
 uafs_vnode_lookup
 uafs_vnode_mkdir
 uafs_vnode_open
+uafs_vnode_pioctl
 uafs_vnode_pread
 uafs_vnode_pwrite
 uafs_vnode_readlink
