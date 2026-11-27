@@ -243,4 +243,12 @@ extern int uafs_vnode_rename(struct usr_vnode *old_dir, const char *old_name,
 			     struct usr_vnode *new_dir, const char *new_name);
 extern int uafs_vnode_pioctl(struct usr_vnode *vp, int cmd, const void *in_buf,
 			     int in_len, void *out_buf, int out_len);
+
+/*
+ * Vcache invalidation callback.
+ * Invoked synchronously under AFS_GLOCK() (and possibly afs_xcbhash);
+ * the handler must be non-blocking and must not call back into uafs_*.
+ */
+typedef void (*uafs_inval_cb_t)(const struct uafs_fid *fid, void *rock);
+extern void uafs_SetInvalidateCallback(uafs_inval_cb_t cb, void *rock);
 #endif /* __AFS_USROPS_H__ */

@@ -11,6 +11,7 @@ uafs_RPCStatsEnablePeer
 uafs_RPCStatsEnableProc
 uafs_Run
 uafs_RxServerProc
+uafs_SetInvalidateCallback
 uafs_SetRxPort
 uafs_SetThreadCred
 uafs_SetThreadPag

@@ -54,6 +54,11 @@ struct thread_pag_arg {
     int clear_pag_rc;
 };
 
+struct inval_state {
+    int count;
+    struct uafs_fid last_fid;
+};
+
 static void
 write_file_or_bail(const char *path, const char *contents)
 {
@@ -81,6 +86,17 @@ pag_worker(void *arg)
     st->clear_pag_rc = uafs_ClearThreadPag();
     st->after_clear = uafs_GetThreadPag();
     return NULL;
+}
+
+static void
+inval_callback(const struct uafs_fid *fid, void *rock)
+{
+    struct inval_state *st = (struct inval_state *)rock;
+
+    st->count++;
+    if (fid != NULL) {
+	st->last_fid = *fid;
+    }
 }
 
 static void
@@ -400,6 +416,38 @@ test_vnode_pioctl(struct usr_vnode *root)
     (void)root;
 }
 
+static void
+test_invalidate_callback(struct usr_vnode *root)
+{
+    struct inval_state st;
+    struct uafs_fid root_fid;
+    struct stat sb;
+
+    memset(&st, 0, sizeof(st));
+    is_int(0, uafs_vnode_fid(root, &root_fid),
+	   "get root FID for invalidation test");
+    is_int(0, uafs_vnode_getattr(root, &sb),
+	   "ensure root vcache is CStatd before flush");
+
+    uafs_SetInvalidateCallback(inval_callback, &st);
+    is_int(0, uafs_vnode_pioctl(root, VIOCFLUSH, NULL, 0, NULL, 0),
+	   "VIOCFLUSH on root succeeds");
+    ok(st.count >= 1, "invalidation callback fired on VIOCFLUSH");
+    ok(st.last_fid.cell == root_fid.cell
+       && st.last_fid.volume == root_fid.volume
+       && st.last_fid.vnode_id == root_fid.vnode_id
+       && st.last_fid.unique == root_fid.unique,
+       "invalidation callback received root FID");
+
+    uafs_SetInvalidateCallback(NULL, NULL);
+    st.count = 0;
+    is_int(0, uafs_vnode_getattr(root, &sb),
+	   "re-stat root after clearing callback");
+    is_int(0, uafs_vnode_pioctl(root, VIOCFLUSH, NULL, 0, NULL, 0),
+	   "second VIOCFLUSH succeeds with cleared callback");
+    is_int(0, st.count, "cleared invalidation callback is not invoked");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -418,7 +466,7 @@ main(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    plan(105);
+    plan(113);
 
     tmpbase = getenv("TMPDIR");
     if (tmpbase == NULL || tmpbase[0] == '\0') {
@@ -483,6 +531,7 @@ main(int argc, char **argv)
     test_vnode_mutating(root);
     test_enforce_suser();
     test_vnode_pioctl(root);
+    test_invalidate_callback(root);
 
     uafs_vnode_rele(root);
     uafs_Shutdown();

@@ -1168,6 +1168,9 @@ typedef unsigned int afs_stalevc_flags_t;
 #define afs_StaleVCache(avc) afs_StaleVCacheFlags(avc, 0, 0)
 extern void afs_StaleVCacheFlags(struct vcache *avc, afs_stalevc_flags_t flags,
 				 afs_uint32 cflags);
+#ifdef UKERNEL
+extern void uafs_NotifyVcacheStale(struct vcache *avc);
+#endif
 
 extern void afs_SetDataVersion(struct vcache *avc, afs_hyper_t *avers);
 

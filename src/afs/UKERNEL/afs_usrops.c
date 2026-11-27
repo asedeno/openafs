@@ -72,6 +72,8 @@ static pthread_key_t afs_global_u_key;
 static struct usr_proc *afs_global_procp = NULL;
 static struct usr_ucred *afs_global_ucredp = NULL;
 static int uafs_enforce_suser = 0;
+static uafs_inval_cb_t uafs_inval_cb = NULL;
+static void *uafs_inval_rock = NULL;
 
 struct usr_ucred afs_osi_cred, *afs_osi_credp;
 opr_mutex_t afs_global_lock;
@@ -5110,5 +5112,38 @@ uafs_vnode_pioctl(struct usr_vnode *vp, int cmd, const void *in_buf,
     }
     AFS_GUNLOCK();
     return code;
+}
+
+void
+uafs_SetInvalidateCallback(uafs_inval_cb_t cb, void *rock)
+{
+    if (afs_osi_credp != NULL) {
+	AFS_GLOCK();
+	uafs_inval_cb = cb;
+	uafs_inval_rock = rock;
+	AFS_GUNLOCK();
+    } else {
+	uafs_inval_cb = cb;
+	uafs_inval_rock = rock;
+    }
+}
+
+void
+uafs_NotifyVcacheStale(struct vcache *avc)
+{
+    uafs_inval_cb_t cb = uafs_inval_cb;
+    void *rock = uafs_inval_rock;
+    struct uafs_fid fid;
+
+    AFS_ASSERT_GLOCK();
+
+    if (cb == NULL || avc == NULL) {
+	return;
+    }
+    fid.cell = avc->f.fid.Cell;
+    fid.volume = avc->f.fid.Fid.Volume;
+    fid.vnode_id = avc->f.fid.Fid.Vnode;
+    fid.unique = avc->f.fid.Fid.Unique;
+    cb(&fid, rock);
 }
 #endif /* UKERNEL */

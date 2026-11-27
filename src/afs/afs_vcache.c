@@ -3170,6 +3170,9 @@ afs_StaleVCacheFlags(struct vcache *avc, afs_stalevc_flags_t flags,
     int do_filename = 0;
     int do_dequeue = 1;
     int lock_cbhash = 1;
+#ifdef UKERNEL
+    int was_statd = 0;
+#endif
 
     if ((flags & AFS_STALEVC_NODNLC)) {
 	do_dnlc = 0;
@@ -3192,6 +3195,9 @@ afs_StaleVCacheFlags(struct vcache *avc, afs_stalevc_flags_t flags,
 	afs_DequeueCallback(avc);
     }
 
+#ifdef UKERNEL
+    was_statd = (avc->f.states & CStatd) != 0;
+#endif
     cflags |= CStatd;
     avc->f.states &= ~cflags;
 
@@ -3222,6 +3228,11 @@ afs_StaleVCacheFlags(struct vcache *avc, afs_stalevc_flags_t flags,
 	    osi_dnlc_purgevp(avc);
 	}
     }
+#ifdef UKERNEL
+    if (was_statd) {
+	uafs_NotifyVcacheStale(avc);
+    }
+#endif
 }
 
 void
