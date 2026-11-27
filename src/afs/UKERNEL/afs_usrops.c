@@ -4634,4 +4634,414 @@ uafs_vnode_getdents(struct usr_vnode *dir, off_t *offset,
     AFS_GUNLOCK();
     return 0;
 }
+
+int
+uafs_vnode_pwrite(struct usr_vnode *vp, const void *buf, size_t len,
+		  off_t offset, int open_flags, size_t *out_len)
+{
+    struct usr_uio uio;
+    struct iovec iov[1];
+    int afs_flags;
+    int code;
+
+    if (vp == NULL || (len > 0 && buf == NULL) || offset < 0
+	|| out_len == NULL || len > (size_t)INT_MAX) {
+	return EINVAL;
+    }
+    if (offset > (off_t)LONG_MAX) {
+	return EOVERFLOW;
+    }
+    *out_len = 0;
+    if (len == 0) {
+	return 0;
+    }
+
+    afs_flags = uafs_open_flags_to_afs(open_flags);
+    iov[0].iov_base = (void *)buf;
+    iov[0].iov_len = len;
+    uio.uio_iov = &iov[0];
+    uio.uio_iovcnt = 1;
+    uio.uio_offset = offset;
+    uio.uio_segflg = 0;
+    uio.uio_fmode = FWRITE;
+    uio.uio_resid = (int)len;
+
+    AFS_GLOCK();
+    code = uafs_vnode_check_rights_locked(VTOAFS(vp), PRSFS_WRITE,
+					  DONT_CHECK_MODE_BITS,
+					  get_user_struct()->u_cred);
+    if (code != 0) {
+	AFS_GUNLOCK();
+	return code;
+    }
+    code = afs_write(VTOAFS(vp), &uio, afs_flags, get_user_struct()->u_cred, 0);
+    if (code != 0) {
+	AFS_GUNLOCK();
+	return code;
+    }
+    if (uio.uio_resid < 0 || (size_t)uio.uio_resid > len) {
+	AFS_GUNLOCK();
+	return EIO;
+    }
+
+    *out_len = len - (size_t)uio.uio_resid;
+    AFS_GUNLOCK();
+    return 0;
+}
+
+int
+uafs_vnode_fsync(struct usr_vnode *vp)
+{
+    int code;
+
+    if (vp == NULL) {
+	return EINVAL;
+    }
+
+    AFS_GLOCK();
+    code = afs_fsync(VTOAFS(vp), get_user_struct()->u_cred);
+    AFS_GUNLOCK();
+    return code;
+}
+
+int
+uafs_vnode_setattr(struct usr_vnode *vp, const struct uafs_setattr *in,
+		   struct stat *out_st)
+{
+    struct usr_vattr attrs;
+    int code;
+
+    if (vp == NULL || in == NULL || (in->mask & ~UAFS_SETATTR_ALL) != 0) {
+	return EINVAL;
+    }
+
+    usr_vattr_null(&attrs);
+    attrs.va_mask = 0;
+    if ((in->mask & UAFS_SETATTR_MODE) != 0) {
+	attrs.va_mask |= ATTR_MODE;
+	attrs.va_mode = in->mode;
+    }
+    if ((in->mask & UAFS_SETATTR_UID) != 0) {
+	attrs.va_mask |= ATTR_UID;
+	attrs.va_uid = in->uid;
+    }
+    if ((in->mask & UAFS_SETATTR_GID) != 0) {
+	attrs.va_mask |= ATTR_GID;
+	attrs.va_gid = in->gid;
+    }
+    if ((in->mask & UAFS_SETATTR_MTIME) != 0) {
+	if (in->mtime_nsec < 0 || in->mtime_nsec >= 1000000000L) {
+	    return EINVAL;
+	}
+	attrs.va_mask |= ATTR_MTIME;
+	attrs.va_mtime.tv_sec = in->mtime_sec;
+	attrs.va_mtime.tv_usec = in->mtime_nsec / 1000;
+    }
+    if ((in->mask & UAFS_SETATTR_SIZE) != 0) {
+	if (in->size < 0) {
+	    return EINVAL;
+	}
+	attrs.va_mask |= ATTR_SIZE;
+	attrs.va_size = in->size;
+    }
+
+    AFS_GLOCK();
+    if (attrs.va_mask != 0) {
+	code = afs_setattr(VTOAFS(vp), &attrs, get_user_struct()->u_cred);
+	if (code != 0) {
+	    AFS_GUNLOCK();
+	    return code;
+	}
+    }
+    if (out_st != NULL) {
+	code = uafs_GetAttr(vp, out_st);
+	if (code != 0) {
+	    AFS_GUNLOCK();
+	    return code;
+	}
+    }
+    AFS_GUNLOCK();
+    return 0;
+}
+
+int
+uafs_vnode_create(struct usr_vnode *dir, const char *name, mode_t mode,
+		  int flags, struct usr_vnode **out_vp, struct stat *out_st)
+{
+    struct usr_vattr attrs;
+    struct vcache *vc = NULL;
+    struct usr_vnode *file_vp;
+    struct usr_ucred *cred;
+    int open_flags;
+    int file_mode = 0;
+    int code;
+
+    if (dir == NULL || name == NULL || *name == '\0' || out_vp == NULL) {
+	return EINVAL;
+    }
+    if (strchr(name, '/') != NULL) {
+	return EINVAL;
+    }
+    *out_vp = NULL;
+
+    open_flags = uafs_open_flags_to_afs(flags);
+    if ((open_flags & FREAD) != 0) {
+	file_mode |= VREAD;
+    }
+    if ((open_flags & FWRITE) != 0) {
+	file_mode |= VWRITE;
+    }
+
+    AFS_GLOCK();
+    if (dir->v_type != VDIR) {
+	AFS_GUNLOCK();
+	return ENOTDIR;
+    }
+    cred = get_user_struct()->u_cred;
+
+    usr_vattr_null(&attrs);
+    attrs.va_type = VREG;
+    attrs.va_mode = mode;
+    attrs.va_uid = afs_cr_uid(cred);
+    attrs.va_gid = afs_cr_gid(cred);
+    if ((open_flags & FTRUNC) != 0) {
+	attrs.va_size = 0;
+    }
+
+    code = afs_create(VTOAFS(dir), (char *)name, &attrs,
+		      ((flags & O_EXCL) != 0) ? usr_EXCL : usr_NONEXCL,
+		      file_mode, &vc, cred);
+    if (code != 0) {
+	AFS_GUNLOCK();
+	return code;
+    }
+    code = afs_open(&vc, open_flags, cred);
+    if (code != 0) {
+	VN_RELE(AFSTOV(vc));
+	AFS_GUNLOCK();
+	return code;
+    }
+    file_vp = AFSTOV(vc);
+    if (out_st != NULL) {
+	code = uafs_GetAttr(file_vp, out_st);
+	if (code != 0) {
+	    afs_close(VTOAFS(file_vp), open_flags, cred);
+	    VN_RELE(file_vp);
+	    AFS_GUNLOCK();
+	    return code;
+	}
+    }
+
+    *out_vp = file_vp;
+    AFS_GUNLOCK();
+    return 0;
+}
+
+int
+uafs_vnode_mkdir(struct usr_vnode *dir, const char *name, mode_t mode,
+		 struct usr_vnode **out_vp, struct stat *out_st)
+{
+    struct usr_vattr attrs;
+    struct vcache *child_vc = NULL;
+    struct usr_vnode *child_vp;
+    struct usr_ucred *cred;
+    int code;
+
+    if (dir == NULL || name == NULL || *name == '\0' || out_vp == NULL) {
+	return EINVAL;
+    }
+    if (strchr(name, '/') != NULL) {
+	return EINVAL;
+    }
+    *out_vp = NULL;
+
+    AFS_GLOCK();
+    if (dir->v_type != VDIR) {
+	AFS_GUNLOCK();
+	return ENOTDIR;
+    }
+    cred = get_user_struct()->u_cred;
+
+    usr_vattr_null(&attrs);
+    attrs.va_type = VDIR;
+    attrs.va_mode = mode;
+    attrs.va_uid = afs_cr_uid(cred);
+    attrs.va_gid = afs_cr_gid(cred);
+
+    code = afs_mkdir(VTOAFS(dir), (char *)name, &attrs, &child_vc, cred);
+    if (code != 0) {
+	AFS_GUNLOCK();
+	return code;
+    }
+    child_vp = AFSTOV(child_vc);
+
+    if (out_st != NULL) {
+	code = uafs_GetAttr(child_vp, out_st);
+	if (code != 0) {
+	    VN_RELE(child_vp);
+	    AFS_GUNLOCK();
+	    return code;
+	}
+    }
+
+    *out_vp = child_vp;
+    AFS_GUNLOCK();
+    return 0;
+}
+
+int
+uafs_vnode_symlink(struct usr_vnode *dir, const char *name, const char *target,
+		   struct usr_vnode **out_vp, struct stat *out_st)
+{
+    struct usr_vattr attrs;
+    struct vcache *child_vc = NULL;
+    struct usr_vnode *child_vp;
+    struct usr_ucred *cred;
+    int code;
+
+    if (dir == NULL || name == NULL || *name == '\0' || target == NULL
+	|| out_vp == NULL) {
+	return EINVAL;
+    }
+    if (strchr(name, '/') != NULL) {
+	return EINVAL;
+    }
+    *out_vp = NULL;
+
+    AFS_GLOCK();
+    if (dir->v_type != VDIR) {
+	AFS_GUNLOCK();
+	return ENOTDIR;
+    }
+    cred = get_user_struct()->u_cred;
+
+    usr_vattr_null(&attrs);
+    attrs.va_type = VLNK;
+    attrs.va_mode = 0777;
+    attrs.va_uid = afs_cr_uid(cred);
+    attrs.va_gid = afs_cr_gid(cred);
+
+    code = afs_symlink(VTOAFS(dir), (char *)name, &attrs, (char *)target,
+		       NULL, cred);
+    if (code != 0) {
+	AFS_GUNLOCK();
+	return code;
+    }
+
+    code = afs_lookup(VTOAFS(dir), (char *)name, &child_vc, cred, 0);
+    if (code != 0) {
+	AFS_GUNLOCK();
+	return code;
+    }
+    if (child_vc == NULL) {
+	AFS_GUNLOCK();
+	return ENOENT;
+    }
+    child_vp = AFSTOV(child_vc);
+
+    if (out_st != NULL) {
+	code = uafs_GetAttr(child_vp, out_st);
+	if (code != 0) {
+	    VN_RELE(child_vp);
+	    AFS_GUNLOCK();
+	    return code;
+	}
+    }
+
+    *out_vp = child_vp;
+    AFS_GUNLOCK();
+    return 0;
+}
+
+int
+uafs_vnode_link(struct usr_vnode *vp, struct usr_vnode *dir, const char *name)
+{
+    int code;
+
+    if (vp == NULL || dir == NULL || name == NULL || *name == '\0') {
+	return EINVAL;
+    }
+    if (strchr(name, '/') != NULL) {
+	return EINVAL;
+    }
+
+    AFS_GLOCK();
+    if (dir->v_type != VDIR) {
+	AFS_GUNLOCK();
+	return ENOTDIR;
+    }
+    code = afs_link(VTOAFS(vp), VTOAFS(dir), (char *)name,
+		    get_user_struct()->u_cred);
+    AFS_GUNLOCK();
+    return code;
+}
+
+int
+uafs_vnode_unlink(struct usr_vnode *dir, const char *name)
+{
+    int code;
+
+    if (dir == NULL || name == NULL || *name == '\0') {
+	return EINVAL;
+    }
+    if (strchr(name, '/') != NULL) {
+	return EINVAL;
+    }
+
+    AFS_GLOCK();
+    if (dir->v_type != VDIR) {
+	AFS_GUNLOCK();
+	return ENOTDIR;
+    }
+    code = afs_remove(VTOAFS(dir), (char *)name, get_user_struct()->u_cred);
+    AFS_GUNLOCK();
+    return code;
+}
+
+int
+uafs_vnode_rmdir(struct usr_vnode *dir, const char *name)
+{
+    int code;
+
+    if (dir == NULL || name == NULL || *name == '\0') {
+	return EINVAL;
+    }
+    if (strchr(name, '/') != NULL) {
+	return EINVAL;
+    }
+
+    AFS_GLOCK();
+    if (dir->v_type != VDIR) {
+	AFS_GUNLOCK();
+	return ENOTDIR;
+    }
+    code = afs_rmdir(VTOAFS(dir), (char *)name, get_user_struct()->u_cred);
+    AFS_GUNLOCK();
+    return code;
+}
+
+int
+uafs_vnode_rename(struct usr_vnode *old_dir, const char *old_name,
+		  struct usr_vnode *new_dir, const char *new_name)
+{
+    int code;
+
+    if (old_dir == NULL || old_name == NULL || *old_name == '\0'
+	|| new_dir == NULL || new_name == NULL || *new_name == '\0') {
+	return EINVAL;
+    }
+    if (strchr(old_name, '/') != NULL || strchr(new_name, '/') != NULL) {
+	return EINVAL;
+    }
+
+    AFS_GLOCK();
+    if (old_dir->v_type != VDIR || new_dir->v_type != VDIR) {
+	AFS_GUNLOCK();
+	return ENOTDIR;
+    }
+    code = afs_rename(VTOAFS(old_dir), (char *)old_name, VTOAFS(new_dir),
+		      (char *)new_name, get_user_struct()->u_cred);
+    AFS_GUNLOCK();
+    return code;
+}
 #endif /* UKERNEL */

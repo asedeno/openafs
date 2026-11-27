@@ -165,6 +165,15 @@ extern int call_syscall(long syscall, long afscall, long param1, long param2,
 #define UAFS_GETDENTS_MIN_ENTRIES 256
 #define UAFS_PREAD_NOCACHE	0x1
 
+#define UAFS_SETATTR_MODE	(1U << 0)
+#define UAFS_SETATTR_UID	(1U << 1)
+#define UAFS_SETATTR_GID	(1U << 2)
+#define UAFS_SETATTR_MTIME	(1U << 3)
+#define UAFS_SETATTR_SIZE	(1U << 4)
+#define UAFS_SETATTR_ALL \
+    (UAFS_SETATTR_MODE | UAFS_SETATTR_UID | UAFS_SETATTR_GID \
+     | UAFS_SETATTR_MTIME | UAFS_SETATTR_SIZE)
+
 struct usr_vnode;
 
 struct uafs_fid {
@@ -177,6 +186,16 @@ struct uafs_fid {
 struct uafs_dirent {
     unsigned long ino;
     char name[UAFS_NAME_MAX + 1];
+};
+
+struct uafs_setattr {
+    unsigned int mask;
+    mode_t mode;
+    uid_t uid;
+    gid_t gid;
+    off_t size;
+    time_t mtime_sec;
+    long mtime_nsec;
 };
 
 extern int uafs_vnode_root(struct usr_vnode **out_vp);
@@ -200,4 +219,25 @@ extern int uafs_vnode_pread(struct usr_vnode *vp, void *buf, size_t len,
 extern int uafs_vnode_getdents(struct usr_vnode *dir, off_t *offset,
 			       struct uafs_dirent *entries, size_t max_entries,
 			       size_t *out_count);
+extern int uafs_vnode_pwrite(struct usr_vnode *vp, const void *buf, size_t len,
+			     off_t offset, int open_flags, size_t *out_len);
+extern int uafs_vnode_fsync(struct usr_vnode *vp);
+extern int uafs_vnode_setattr(struct usr_vnode *vp,
+			      const struct uafs_setattr *in,
+			      struct stat *out_st);
+extern int uafs_vnode_create(struct usr_vnode *dir, const char *name,
+			     mode_t mode, int flags, struct usr_vnode **out_vp,
+			     struct stat *out_st);
+extern int uafs_vnode_mkdir(struct usr_vnode *dir, const char *name,
+			    mode_t mode, struct usr_vnode **out_vp,
+			    struct stat *out_st);
+extern int uafs_vnode_symlink(struct usr_vnode *dir, const char *name,
+			      const char *target, struct usr_vnode **out_vp,
+			      struct stat *out_st);
+extern int uafs_vnode_link(struct usr_vnode *vp, struct usr_vnode *dir,
+			   const char *name);
+extern int uafs_vnode_unlink(struct usr_vnode *dir, const char *name);
+extern int uafs_vnode_rmdir(struct usr_vnode *dir, const char *name);
+extern int uafs_vnode_rename(struct usr_vnode *old_dir, const char *old_name,
+			     struct usr_vnode *new_dir, const char *new_name);
 #endif /* __AFS_USROPS_H__ */

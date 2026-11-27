@@ -274,6 +274,79 @@ test_vnode_readonly(struct usr_vnode **out_root)
     *out_root = root;
 }
 
+static void
+test_vnode_mutating(struct usr_vnode *root)
+{
+    struct usr_vnode *vp = NULL;
+    struct uafs_setattr sa;
+    struct stat st;
+    char linkbuf[64];
+    size_t n = 0;
+    const char payload[] = "hello";
+
+    is_int(EINVAL, uafs_vnode_pwrite(NULL, payload, 5, 0, O_WRONLY, &n),
+	   "uafs_vnode_pwrite(NULL) -> EINVAL");
+    is_int(EINVAL, uafs_vnode_pwrite(root, payload, 5, -1, O_WRONLY, &n),
+	   "uafs_vnode_pwrite negative offset -> EINVAL");
+    is_int(0, uafs_vnode_pwrite(root, payload, 0, 0, O_WRONLY, &n),
+	   "uafs_vnode_pwrite len=0 -> 0");
+    is_int(0, (int)n, "uafs_vnode_pwrite len=0 sets out_len=0");
+
+    is_int(EINVAL, uafs_vnode_fsync(NULL), "uafs_vnode_fsync(NULL) -> EINVAL");
+
+    memset(&sa, 0, sizeof(sa));
+    sa.mask = UAFS_SETATTR_SIZE;
+    sa.size = -1;
+    is_int(EINVAL, uafs_vnode_setattr(root, &sa, NULL),
+	   "uafs_vnode_setattr rejects negative size");
+    sa.mask = (1U << 30);
+    is_int(EINVAL, uafs_vnode_setattr(root, &sa, NULL),
+	   "uafs_vnode_setattr rejects unknown mask bits");
+    sa.mask = UAFS_SETATTR_MTIME;
+    sa.mtime_nsec = 1000000000L;
+    is_int(EINVAL, uafs_vnode_setattr(root, &sa, NULL),
+	   "uafs_vnode_setattr rejects out-of-range mtime_nsec");
+
+    is_int(EINVAL, uafs_vnode_create(root, "a/b", 0644, O_RDWR, &vp, NULL),
+	   "uafs_vnode_create rejects slash in name");
+    is_int(EROFS, uafs_vnode_create(root, "f", 0644, O_RDWR, &vp, NULL),
+	   "uafs_vnode_create in dynroot returns EROFS");
+    is_int(EINVAL, uafs_vnode_mkdir(root, "", 0755, &vp, NULL),
+	   "uafs_vnode_mkdir rejects empty name");
+    is_int(EROFS, uafs_vnode_mkdir(root, "d", 0755, &vp, NULL),
+	   "uafs_vnode_mkdir in dynroot returns EROFS");
+
+    is_int(EINVAL, uafs_vnode_symlink(root, "a/b", "t", &vp, NULL),
+	   "uafs_vnode_symlink rejects slash in name");
+    is_int(0, uafs_vnode_symlink(root, "testalias", "test.example", &vp, &st),
+	   "uafs_vnode_symlink creates dynroot alias");
+    ok(vp != NULL && S_ISLNK(st.st_mode),
+       "created dynroot alias is a symlink");
+    memset(linkbuf, 0, sizeof(linkbuf));
+    is_int(0, uafs_vnode_readlink(vp, linkbuf, sizeof(linkbuf) - 1, &n),
+	   "uafs_vnode_readlink reads dynroot alias target");
+    is_string("test.example", linkbuf, "dynroot alias target matches");
+    uafs_vnode_rele(vp);
+    vp = NULL;
+
+    is_int(EINVAL, uafs_vnode_link(root, root, "a/b"),
+	   "uafs_vnode_link rejects slash in name");
+    is_int(EINVAL, uafs_vnode_unlink(root, "a/b"),
+	   "uafs_vnode_unlink rejects slash in name");
+    is_int(0, uafs_vnode_unlink(root, "testalias"),
+	   "uafs_vnode_unlink removes dynroot alias");
+    is_int(ENOENT, uafs_vnode_unlink(root, "testalias"),
+	   "uafs_vnode_unlink on removed alias returns ENOENT");
+    is_int(EINVAL, uafs_vnode_rmdir(root, "a/b"),
+	   "uafs_vnode_rmdir rejects slash in name");
+    is_int(EROFS, uafs_vnode_rmdir(root, "d"),
+	   "uafs_vnode_rmdir in dynroot returns EROFS");
+    is_int(EINVAL, uafs_vnode_rename(root, "a/b", root, "c"),
+	   "uafs_vnode_rename rejects slash in old_name");
+    is_int(ENOENT, uafs_vnode_rename(root, "no-such-entry", root, "b"),
+	   "uafs_vnode_rename on missing entry returns ENOENT");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -292,7 +365,7 @@ main(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    plan(65);
+    plan(90);
 
     tmpbase = getenv("TMPDIR");
     if (tmpbase == NULL || tmpbase[0] == '\0') {
@@ -354,6 +427,7 @@ main(int argc, char **argv)
 
     test_thread_cred_and_pag();
     test_vnode_readonly(&root);
+    test_vnode_mutating(root);
 
     uafs_vnode_rele(root);
     uafs_Shutdown();
