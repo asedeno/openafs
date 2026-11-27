@@ -1,4 +1,5 @@
 uafs_ClearThreadPag
+uafs_EnforceSuser
 uafs_FlushFile
 uafs_GetThreadPag
 uafs_MountDir

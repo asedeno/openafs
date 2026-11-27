@@ -347,6 +347,26 @@ test_vnode_mutating(struct usr_vnode *root)
 	   "uafs_vnode_rename on missing entry returns ENOENT");
 }
 
+static void
+test_enforce_suser(void)
+{
+    is_int(0, uafs_SetThreadCred(1000, 1000, NULL, 0),
+	   "switch to non-root cred before uafs_EnforceSuser");
+    is_int(0, uafs_RPCStatsEnableProc(),
+	   "uafs_RPCStatsEnableProc succeeds as non-root by default");
+
+    uafs_EnforceSuser();
+    errno = 0;
+    is_int(-1, uafs_RPCStatsDisableProc(),
+	   "uafs_RPCStatsDisableProc fails as non-root after uafs_EnforceSuser");
+    is_int(EACCES, errno, "non-root RPCStatsDisableProc sets errno=EACCES");
+
+    is_int(0, uafs_SetThreadCred(0, 0, NULL, 0),
+	   "switch to root cred after uafs_EnforceSuser");
+    is_int(0, uafs_RPCStatsDisableProc(),
+	   "uafs_RPCStatsDisableProc succeeds as uid 0 after uafs_EnforceSuser");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -365,7 +385,7 @@ main(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    plan(90);
+    plan(96);
 
     tmpbase = getenv("TMPDIR");
     if (tmpbase == NULL || tmpbase[0] == '\0') {
@@ -428,6 +448,7 @@ main(int argc, char **argv)
     test_thread_cred_and_pag();
     test_vnode_readonly(&root);
     test_vnode_mutating(root);
+    test_enforce_suser();
 
     uafs_vnode_rele(root);
     uafs_Shutdown();

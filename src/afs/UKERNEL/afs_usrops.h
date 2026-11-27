@@ -66,6 +66,7 @@ extern int uafs_NewThreadPag(unsigned int *out_pag);
 extern int uafs_SetThreadPag(unsigned int pag);
 extern int uafs_ClearThreadPag(void);
 extern unsigned int uafs_GetThreadPag(void);
+extern void uafs_EnforceSuser(void);
 extern int uafs_Setup(const char *mount);
 extern int uafs_ParseArgs(int argc, char **argv);
 extern int uafs_Run(void);

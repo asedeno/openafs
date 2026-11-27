@@ -71,6 +71,7 @@ static pthread_key_t afs_global_u_key;
 
 static struct usr_proc *afs_global_procp = NULL;
 static struct usr_ucred *afs_global_ucredp = NULL;
+static int uafs_enforce_suser = 0;
 
 struct usr_ucred afs_osi_cred, *afs_osi_credp;
 opr_mutex_t afs_global_lock;
@@ -155,14 +156,37 @@ getf(int fd)
 }
 
 /*
- * Every user is a super user
+ * Require uid 0 in credp for afs_osi_suser() checks (one-way opt-in).
+ * By default every user is a superuser in UKERNEL for backwards
+ * compatibility with single-user libuafs callers (e.g. uafs_RPCStats*).
  */
+void
+uafs_EnforceSuser(void)
+{
+    if (afs_osi_credp != NULL) {
+	AFS_GLOCK();
+	uafs_enforce_suser = 1;
+	AFS_GUNLOCK();
+    } else {
+	uafs_enforce_suser = 1;
+    }
+}
+
 int
 afs_osi_suser(afs_ucred_t *credp)
 {
-    return 1;
+    if (!uafs_enforce_suser) {
+	return 1;
+    }
+    if (credp != NULL) {
+	return (afs_cr_uid(credp) == 0);
+    }
+    return 0;
 }
 
+/*
+ * Every user is a superuser for UKERNEL afsd startup and shutdown syscalls.
+ */
 int
 afs_suser(afs_ucred_t *credp)
 {
