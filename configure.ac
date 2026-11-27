@@ -15,6 +15,16 @@ OPENAFS_PATH_CC
 OPENAFS_CONFIGURE_COMMON
 OPENAFS_KRB5
 OPENAFS_GSS
+case $AFS_SYSNAME in
+    hp_ux102* | *_obsd* | *_nbsd* | hp_ux11i | hp_ux112* | ia64_hpux112*)
+	IF_BUILD_LIBUAFS="#"
+	;;
+    *)
+	IF_BUILD_LIBUAFS=""
+	AC_DEFINE([BUILD_LIBUAFS], [1], [Build libuafs])
+	;;
+esac
+AC_SUBST([IF_BUILD_LIBUAFS])
 OPENAFS_SUMMARY_CHECK_NAMEI
 
 AC_CONFIG_FILES([
@@ -154,6 +164,7 @@ AC_CONFIG_FILES([
     tests/auth/Makefile
     tests/cmd/Makefile
     tests/common/Makefile
+    tests/libuafs/Makefile
     tests/opr/Makefile
     tests/rx/Makefile
     tests/rxgk/Makefile

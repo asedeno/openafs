@@ -1,5 +1,8 @@
+uafs_ClearThreadPag
 uafs_FlushFile
+uafs_GetThreadPag
 uafs_MountDir
+uafs_NewThreadPag
 uafs_ParseArgs
 uafs_RPCStatsDisablePeer
 uafs_RPCStatsDisableProc
@@ -8,6 +11,8 @@ uafs_RPCStatsEnableProc
 uafs_Run
 uafs_RxServerProc
 uafs_SetRxPort
+uafs_SetThreadCred
+uafs_SetThreadPag
 uafs_SetTokens
 uafs_Setup
 uafs_Shutdown

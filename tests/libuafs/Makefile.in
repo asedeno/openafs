@@ -1,0 +1,31 @@
+srcdir=@srcdir@
+abs_top_builddir=@abs_top_builddir@
+include @TOP_OBJDIR@/src/config/Makefile.config
+include @TOP_OBJDIR@/src/config/Makefile.pthread
+
+@IF_BUILD_LIBUAFS@UAFS_CFLAGS = -I$(TOP_SRCDIR) -I$(TOP_SRCDIR)/afs \
+@IF_BUILD_LIBUAFS@	-I$(TOP_SRCDIR)/afs/UKERNEL -I$(TOP_SRCDIR)/rx/UKERNEL -DUKERNEL
+MODULE_CFLAGS = -I$(TOP_OBJDIR) $(UAFS_CFLAGS)
+
+@IF_BUILD_LIBUAFS@LIBS_uafs = \
+@IF_BUILD_LIBUAFS@	$(TOP_LIBDIR)/libuafs.a \
+@IF_BUILD_LIBUAFS@	$(abs_top_builddir)/src/cmd/liboafs_cmd.la \
+@IF_BUILD_LIBUAFS@	$(abs_top_builddir)/src/util/liboafs_util.la \
+@IF_BUILD_LIBUAFS@	$(abs_top_builddir)/src/opr/liboafs_opr.la
+
+@IF_BUILD_LIBUAFS@UAFS_XLIBS = $(LIB_hcrypto) $(LIB_roken) $(MT_LIBS) $(LIB_crypt)
+
+LIBS = $(abs_top_builddir)/tests/tap/libafstest_tap.la $(LIBS_uafs)
+
+BINS = vnode-t
+
+all check test tests: $(BINS)
+
+vnode-t: vnode-t.o $(LIBS)
+	$(LT_LDRULE_static) vnode-t.o $(LIBS) $(UAFS_XLIBS) $(XLIBS)
+
+install:
+
+clean distclean:
+	$(LT_CLEAN)
+	$(RM) -f $(BINS) *.o core

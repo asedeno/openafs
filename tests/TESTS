@@ -8,6 +8,7 @@ auth/authcon
 auth/realms
 auth/genkeyfiles
 cmd/command
+libuafs/vnode
 opr/cache
 opr/dict
 opr/fmt

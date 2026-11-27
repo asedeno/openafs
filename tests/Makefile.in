@@ -16,6 +16,7 @@ SUBDIRS = \
     auth \
     util \
     cmd \
+    libuafs \
     volser \
     opr \
     rx \

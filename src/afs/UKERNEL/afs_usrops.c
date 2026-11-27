@@ -344,6 +344,22 @@ usr_vattr_null(struct usr_vattr *vap)
     }
 }
 
+static void
+uafs_DestroyThread(void *arg)
+{
+    struct usr_user *uptr = (struct usr_user *)arg;
+
+    if (uptr == NULL) {
+	return;
+    }
+    if (uptr->u_cred != NULL) {
+	AFS_GLOCK();
+	usr_crfree(uptr->u_cred);
+	AFS_GUNLOCK();
+    }
+    free(uptr);
+}
+
 /*
  * Initialize the thread specific data used to simulate the
  * kernel environment for each thread. The user structure
@@ -356,17 +372,17 @@ uafs_InitThread(void)
     struct usr_user *uptr;
 
     /*
-     * initialize the thread specific user structure. Use malloc to
-     * allocate the data block, so pthread_finish can free the buffer
-     * when this thread terminates.
+     * Always allocate u_cred on the heap via usr_crcopy() so any crhold()
+     * taken by background daemons (afs_BQueue) or silly-rename (tvc->uncred)
+     * remains valid after this thread exits.
      */
-    uptr = malloc(sizeof(struct usr_user) + sizeof(struct usr_ucred));
+    uptr = malloc(sizeof(struct usr_user));
     usr_assert(uptr != NULL);
     uptr->u_error = 0;
     uptr->u_prio = 0;
     uptr->u_procp = afs_global_procp;
-    uptr->u_cred = (struct usr_ucred *)(uptr + 1);
-    *uptr->u_cred = *afs_global_ucredp;
+    uptr->u_cred = usr_crcopy(afs_global_ucredp);
+    usr_assert(uptr->u_cred != NULL);
     st = pthread_setspecific(afs_global_u_key, uptr);
     usr_assert(st == 0);
 }
@@ -388,6 +404,177 @@ get_user_struct(void)
 	usr_assert(uptr != NULL);
     }
     return uptr;
+}
+
+static int
+uafs_set_thread_pag_locked(afs_uint32 pagval, unsigned int *out_pag)
+{
+    struct usr_user *u;
+    struct usr_ucred *old_cred;
+    afs_uint32 newpag = NOPAG;
+    int code;
+
+    AFS_ASSERT_GLOCK();
+
+    u = get_user_struct();
+    old_cred = u->u_cred;
+
+    code = usr_setpag(&u->u_cred, pagval, &newpag, 0);
+    if (code != 0) {
+	return code;
+    }
+    if (old_cred != u->u_cred) {
+	usr_crfree(old_cred);
+    }
+    if (out_pag != NULL) {
+	*out_pag = (unsigned int)newpag;
+    }
+    return 0;
+}
+
+/*
+ * Ensure u->u_cred is exclusively owned (cr_ref == 1) before mutating it.
+ * Must be called under AFS_GLOCK().
+ */
+static struct usr_ucred *
+uafs_cow_cred_locked(struct usr_user *u)
+{
+    struct usr_ucred *old_cred = u->u_cred;
+    struct usr_ucred *new_cred;
+
+    AFS_ASSERT_GLOCK();
+    if (old_cred->cr_ref <= 1) {
+	return old_cred;
+    }
+    new_cred = usr_crcopy(old_cred);
+    if (new_cred == NULL) {
+	return NULL;
+    }
+    u->u_cred = new_cred;
+    usr_crfree(old_cred);
+    return new_cred;
+}
+
+int
+uafs_SetThreadCred(uid_t uid, gid_t gid, const gid_t *groups, int ngroups)
+{
+    struct usr_user *u;
+    struct usr_ucred *cr;
+    int start = 0;
+    int max_extra;
+    int copy_count = 0;
+    int i;
+
+    if (ngroups < 0 || (ngroups > 0 && groups == NULL)) {
+	return EINVAL;
+    }
+
+    AFS_GLOCK();
+    u = get_user_struct();
+    cr = uafs_cow_cred_locked(u);
+    if (cr == NULL) {
+	AFS_GUNLOCK();
+	return ENOMEM;
+    }
+
+    afs_set_cr_uid(cr, uid);
+    afs_set_cr_ruid(cr, uid);
+    cr->cr_suid = uid;
+    afs_set_cr_gid(cr, gid);
+    afs_set_cr_rgid(cr, gid);
+    cr->cr_sgid = gid;
+    u->u_viceid = uid;
+
+    /* Preserve any PAG encoded in cr_groups[0..1]. */
+    if (cr->cr_ngroups >= 2
+	&& afs_get_pag_from_groups(cr->cr_groups[0],
+				   cr->cr_groups[1]) != NOPAG) {
+	start = 2;
+    }
+
+    max_extra = NGROUPS - start;
+    if (groups != NULL && ngroups > 0) {
+	copy_count = ngroups;
+	if (copy_count > max_extra) {
+	    copy_count = max_extra;
+	}
+	for (i = 0; i < copy_count; i++) {
+	    cr->cr_groups[start + i] = groups[i];
+	}
+    }
+    cr->cr_ngroups = start + copy_count;
+    for (i = start + copy_count; i < NGROUPS; i++) {
+	cr->cr_groups[i] = NOGROUP;
+    }
+    AFS_GUNLOCK();
+    return 0;
+}
+
+int
+uafs_NewThreadPag(unsigned int *out_pag)
+{
+    int code;
+
+    AFS_GLOCK();
+    code = uafs_set_thread_pag_locked((afs_uint32)-1, out_pag);
+    AFS_GUNLOCK();
+    return code;
+}
+
+int
+uafs_SetThreadPag(unsigned int pag)
+{
+    int code;
+
+    if (pag == UAFS_NOPAG) {
+	return EINVAL;
+    }
+    AFS_GLOCK();
+    code = uafs_set_thread_pag_locked((afs_uint32)pag, NULL);
+    AFS_GUNLOCK();
+    return code;
+}
+
+int
+uafs_ClearThreadPag(void)
+{
+    struct usr_user *u;
+    struct usr_ucred *cr;
+    int i;
+
+    AFS_GLOCK();
+    u = get_user_struct();
+    cr = uafs_cow_cred_locked(u);
+    if (cr == NULL) {
+	AFS_GUNLOCK();
+	return ENOMEM;
+    }
+    if (cr->cr_ngroups >= 2
+	&& afs_get_pag_from_groups(cr->cr_groups[0],
+				   cr->cr_groups[1]) != NOPAG) {
+	for (i = 2; i < cr->cr_ngroups && i < NGROUPS; i++) {
+	    cr->cr_groups[i - 2] = cr->cr_groups[i];
+	}
+	cr->cr_ngroups -= 2;
+	for (i = cr->cr_ngroups; i < NGROUPS; i++) {
+	    cr->cr_groups[i] = NOGROUP;
+	}
+    }
+    AFS_GUNLOCK();
+    return 0;
+}
+
+unsigned int
+uafs_GetThreadPag(void)
+{
+    struct usr_ucred *cr;
+
+    cr = get_user_struct()->u_cred;
+    if (cr->cr_ngroups < 2) {
+	return UAFS_NOPAG;
+    }
+    return (unsigned int)afs_get_pag_from_groups(cr->cr_groups[0],
+						 cr->cr_groups[1]);
 }
 
 /*
@@ -988,7 +1175,7 @@ osi_Init(void)
     /*
      * Use the thread specific data to implement the user structure
      */
-    opr_Verify(pthread_key_create(&afs_global_u_key, free) == 0);
+    opr_Verify(pthread_key_create(&afs_global_u_key, uafs_DestroyThread) == 0);
 
     /*
      * Initialize the global ucred structure
@@ -3830,4 +4017,5 @@ uafs_getRights(char *path)
     AFS_GUNLOCK();
     return afs_rights;
 }
+
 #endif /* UKERNEL */

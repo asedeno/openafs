@@ -57,7 +57,15 @@ extern char afs_LclCellName[64];
 
 extern int afs_osicred_Initialized;
 
+#define UAFS_NOPAG		0xffffffffU
+
 extern void uafs_InitThread(void);
+extern int uafs_SetThreadCred(uid_t uid, gid_t gid, const gid_t *groups,
+			      int ngroups);
+extern int uafs_NewThreadPag(unsigned int *out_pag);
+extern int uafs_SetThreadPag(unsigned int pag);
+extern int uafs_ClearThreadPag(void);
+extern unsigned int uafs_GetThreadPag(void);
 extern int uafs_Setup(const char *mount);
 extern int uafs_ParseArgs(int argc, char **argv);
 extern int uafs_Run(void);
@@ -147,4 +155,5 @@ extern void uafs_setMountDir(const char *dir);
 extern int uafs_access(char *path, int amode);
 extern int call_syscall(long syscall, long afscall, long param1, long param2,
 			long param3, long param4);
+
 #endif /* __AFS_USROPS_H__ */
