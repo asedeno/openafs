@@ -30,6 +30,7 @@
 #if defined(BUILD_LIBUAFS)
 
 # include <errno.h>
+# include <fcntl.h>
 # include <limits.h>
 # include <pthread.h>
 # include <stdio.h>
@@ -144,6 +145,135 @@ test_thread_cred_and_pag(void)
 	   "restore root cred on main thread");
 }
 
+static void
+test_vnode_readonly(struct usr_vnode **out_root)
+{
+    struct usr_vnode *root = NULL;
+    struct usr_vnode *vp = NULL;
+    struct uafs_fid root_fid;
+    struct uafs_fid fid2;
+    struct stat st;
+    struct uafs_dirent entries[UAFS_GETDENTS_MIN_ENTRIES];
+    off_t offset = 0;
+    size_t count = 0;
+    size_t i;
+    size_t n = 0;
+    char buf[64];
+    int found_dot = 0;
+    int found_dotdot = 0;
+    int found_cell = 0;
+
+    is_int(EINVAL, uafs_vnode_root(NULL), "uafs_vnode_root(NULL) -> EINVAL");
+    is_int(0, uafs_vnode_root(&root), "uafs_vnode_root succeeds");
+    ok(root != NULL, "root vnode is non-NULL");
+
+    uafs_vnode_hold(NULL);
+    uafs_vnode_rele(NULL);
+    uafs_vnode_hold(root);
+    uafs_vnode_rele(root);
+
+    is_int(EINVAL, uafs_vnode_getattr(NULL, &st),
+	   "uafs_vnode_getattr(NULL, st) -> EINVAL");
+    is_int(EINVAL, uafs_vnode_getattr(root, NULL),
+	   "uafs_vnode_getattr(root, NULL) -> EINVAL");
+    is_int(0, uafs_vnode_getattr(root, &st),
+	   "uafs_vnode_getattr(root) succeeds");
+    ok(S_ISDIR(st.st_mode), "root vnode is a directory");
+
+    is_int(EINVAL, uafs_vnode_fid(NULL, &root_fid),
+	   "uafs_vnode_fid(NULL, fid) -> EINVAL");
+    is_int(EINVAL, uafs_vnode_fid(root, NULL),
+	   "uafs_vnode_fid(root, NULL) -> EINVAL");
+    is_int(0, uafs_vnode_fid(root, &root_fid),
+	   "uafs_vnode_fid(root) succeeds");
+    is_int(1, (int)root_fid.vnode_id, "root FID vnode_id is 1");
+    is_int(1, (int)root_fid.unique, "root FID unique is 1");
+
+    is_int(EINVAL, uafs_vnode_by_fid(NULL, &vp),
+	   "uafs_vnode_by_fid(NULL, &vp) -> EINVAL");
+    is_int(0, uafs_vnode_by_fid(&root_fid, &vp),
+	   "uafs_vnode_by_fid(root_fid) succeeds");
+    is_int(0, uafs_vnode_fid(vp, &fid2), "uafs_vnode_fid on looked-up vnode");
+    ok(fid2.cell == root_fid.cell && fid2.volume == root_fid.volume
+       && fid2.vnode_id == root_fid.vnode_id
+       && fid2.unique == root_fid.unique,
+       "uafs_vnode_by_fid returns matching FID");
+    uafs_vnode_rele(vp);
+    vp = NULL;
+
+    is_int(EINVAL, uafs_vnode_volume_root(NULL, "", 0, &vp),
+	   "uafs_vnode_volume_root rejects empty volname");
+    is_int(ENOENT, uafs_vnode_volume_root("no-such-cell.invalid", "root.afs",
+					  0, &vp),
+	   "uafs_vnode_volume_root returns ENOENT for unknown cell");
+
+    is_int(EINVAL, uafs_vnode_lookup(root, "", &vp, NULL),
+	   "uafs_vnode_lookup rejects empty name");
+    is_int(EINVAL, uafs_vnode_lookup(root, "a/b", &vp, NULL),
+	   "uafs_vnode_lookup rejects slash in name");
+    is_int(0, uafs_vnode_lookup(root, "..", &vp, &st),
+	   "uafs_vnode_lookup(root, \"..\") succeeds");
+    is_int(0, uafs_vnode_fid(vp, &fid2), "parent of root has valid FID");
+    ok(fid2.vnode_id == root_fid.vnode_id && fid2.volume == root_fid.volume,
+       "parent of root is root");
+    uafs_vnode_rele(vp);
+    vp = NULL;
+
+    is_int(ENOENT, uafs_vnode_lookup(root, "no-such-cell.invalid", &vp, NULL),
+	   "uafs_vnode_lookup returns ENOENT for nonexistent dynroot entry");
+
+    is_int(EINVAL, uafs_vnode_readlink(root, buf, sizeof(buf), &n),
+	   "uafs_vnode_readlink on directory returns EINVAL");
+    is_int(EINVAL, uafs_vnode_pread(root, buf, sizeof(buf), -1, 0, &n),
+	   "uafs_vnode_pread rejects negative offset");
+    is_int(EINVAL, uafs_vnode_pread(root, buf, sizeof(buf), 0, 0x2, &n),
+	   "uafs_vnode_pread rejects unknown flags");
+    is_int(0, uafs_vnode_pread(root, buf, 0, 0, 0, &n),
+	   "uafs_vnode_pread with len=0 returns 0");
+    is_int(0, (int)n, "uafs_vnode_pread with len=0 sets out_len=0");
+
+    is_int(EINVAL, uafs_vnode_getdents(root, &offset, entries, 1, &count),
+	   "uafs_vnode_getdents rejects max_entries < UAFS_GETDENTS_MIN_ENTRIES");
+    is_int(0, uafs_vnode_getdents(root, &offset, entries,
+				  UAFS_GETDENTS_MIN_ENTRIES, &count),
+	   "uafs_vnode_getdents(root) succeeds");
+    for (i = 0; i < count; i++) {
+	if (strcmp(entries[i].name, ".") == 0) {
+	    found_dot = 1;
+	} else if (strcmp(entries[i].name, "..") == 0) {
+	    found_dotdot = 1;
+	} else if (strcmp(entries[i].name, "test.example") == 0) {
+	    found_cell = 1;
+	}
+    }
+    ok(found_dot && found_dotdot && found_cell,
+       "dynroot listing contains '.', '..', and 'test.example'");
+
+    is_int(EINVAL, uafs_vnode_open(NULL, O_RDONLY),
+	   "uafs_vnode_open(NULL) -> EINVAL");
+    is_int(EINVAL, uafs_vnode_open(root, O_WRONLY | O_TRUNC),
+	   "uafs_vnode_open rejects O_TRUNC");
+    is_int(EINVAL, uafs_vnode_close(NULL, O_RDONLY),
+	   "uafs_vnode_close(NULL) -> EINVAL");
+    is_int(0, uafs_vnode_open(root, O_RDONLY),
+	   "uafs_vnode_open(root, O_RDONLY) succeeds");
+    is_int(0, uafs_vnode_close(root, O_RDONLY),
+	   "uafs_vnode_close(root, O_RDONLY) succeeds");
+
+    is_int(EINVAL, uafs_vnode_access(NULL, R_OK),
+	   "uafs_vnode_access(NULL) -> EINVAL");
+    is_int(EINVAL, uafs_vnode_access(root, ~(R_OK | W_OK | X_OK)),
+	   "uafs_vnode_access rejects unknown mode bits");
+    is_int(0, uafs_vnode_access(root, F_OK),
+	   "uafs_vnode_access(root, F_OK) succeeds");
+    is_int(0, uafs_vnode_access(root, R_OK | X_OK),
+	   "uafs_vnode_access(root, R_OK|X_OK) succeeds");
+    is_int(EROFS, uafs_vnode_access(root, W_OK),
+	   "uafs_vnode_access(root, W_OK) on dynroot returns EROFS");
+
+    *out_root = root;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -155,13 +285,14 @@ main(int argc, char **argv)
     char cacheinfo[640];
     char *uafs_argv[24];
     int uafs_argc = 0;
+    struct usr_vnode *root = NULL;
     int code;
     int n;
 
     (void)argc;
     (void)argv;
 
-    plan(23);
+    plan(65);
 
     tmpbase = getenv("TMPDIR");
     if (tmpbase == NULL || tmpbase[0] == '\0') {
@@ -222,7 +353,9 @@ main(int argc, char **argv)
     }
 
     test_thread_cred_and_pag();
+    test_vnode_readonly(&root);
 
+    uafs_vnode_rele(root);
     uafs_Shutdown();
 
     snprintf(path, sizeof(path), "%s/etc/ThisCell", tmpdir);

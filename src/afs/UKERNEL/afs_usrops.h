@@ -156,4 +156,48 @@ extern int uafs_access(char *path, int amode);
 extern int call_syscall(long syscall, long afscall, long param1, long param2,
 			long param3, long param4);
 
+/*
+ * Opaque vnode handle API.
+ * All uafs_vnode_* functions acquire AFS_GLOCK internally, own vnode
+ * refcounts, and return 0 on success or a positive POSIX errno on failure.
+ */
+#define UAFS_NAME_MAX		255
+#define UAFS_GETDENTS_MIN_ENTRIES 256
+#define UAFS_PREAD_NOCACHE	0x1
+
+struct usr_vnode;
+
+struct uafs_fid {
+    int cell;
+    unsigned int volume;
+    unsigned int vnode_id;
+    unsigned int unique;
+};
+
+struct uafs_dirent {
+    unsigned long ino;
+    char name[UAFS_NAME_MAX + 1];
+};
+
+extern int uafs_vnode_root(struct usr_vnode **out_vp);
+extern void uafs_vnode_hold(struct usr_vnode *vp);
+extern void uafs_vnode_rele(struct usr_vnode *vp);
+extern int uafs_vnode_fid(struct usr_vnode *vp, struct uafs_fid *out_fid);
+extern int uafs_vnode_by_fid(const struct uafs_fid *fid,
+			     struct usr_vnode **out_vp);
+extern int uafs_vnode_volume_root(const char *cell, const char *volname,
+				  int rw, struct usr_vnode **out_vp);
+extern int uafs_vnode_lookup(struct usr_vnode *dir, const char *name,
+			     struct usr_vnode **out_vp, struct stat *out_st);
+extern int uafs_vnode_getattr(struct usr_vnode *vp, struct stat *out_st);
+extern int uafs_vnode_access(struct usr_vnode *vp, int mode);
+extern int uafs_vnode_readlink(struct usr_vnode *vp, char *buf, size_t len,
+			       size_t *out_len);
+extern int uafs_vnode_open(struct usr_vnode *vp, int flags);
+extern int uafs_vnode_close(struct usr_vnode *vp, int flags);
+extern int uafs_vnode_pread(struct usr_vnode *vp, void *buf, size_t len,
+			    off_t offset, int flags, size_t *out_len);
+extern int uafs_vnode_getdents(struct usr_vnode *dir, off_t *offset,
+			       struct uafs_dirent *entries, size_t max_entries,
+			       size_t *out_count);
 #endif /* __AFS_USROPS_H__ */
