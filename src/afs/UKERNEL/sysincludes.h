@@ -816,11 +816,47 @@ static_inline void panic(const char *format, ...)
 extern opr_mutex_t usr_sleep_mutex;
 extern opr_cv_t usr_sleep_cond;
 
+static_inline size_t
+usr_thread_stacksize(void)
+{
+    size_t stacksize = 262144;
+    long minstack = -1;
+#ifdef _SC_PAGESIZE
+    long pagesize;
+#endif
+#ifdef _SC_THREAD_STACK_MIN
+    minstack = sysconf(_SC_THREAD_STACK_MIN);
+#endif
+#ifdef PTHREAD_STACK_MIN
+    if (minstack <= 0) {
+	minstack = (long)PTHREAD_STACK_MIN;
+    }
+#endif
+    if (minstack > 0) {
+	if ((size_t)minstack > (~(size_t)0) - stacksize) {
+	    stacksize = ~(size_t)0;
+	} else {
+	    stacksize += (size_t)minstack;
+	}
+    }
+#ifdef _SC_PAGESIZE
+    pagesize = sysconf(_SC_PAGESIZE);
+    if (pagesize > 0) {
+	size_t ps = (size_t)pagesize;
+	size_t rem = stacksize % ps;
+	if (rem != 0 && ps - rem <= (~(size_t)0) - stacksize) {
+	    stacksize += ps - rem;
+	}
+    }
+#endif
+    return stacksize;
+}
+
 #define usr_thread_create(A,B,C) \
     do { \
 	pthread_attr_t attr; \
 	opr_Verify(pthread_attr_init(&attr) == 0); \
-	opr_Verify(pthread_attr_setstacksize(&attr, 122880) == 0); \
+	opr_Verify(pthread_attr_setstacksize(&attr, usr_thread_stacksize()) == 0); \
 	opr_Verify(pthread_create((A), &attr, (B), (void *)(C)) == 0); \
 	opr_Verify(pthread_attr_destroy(&attr) == 0); \
     } while(0)
